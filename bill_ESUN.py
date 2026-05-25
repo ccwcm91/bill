@@ -200,17 +200,12 @@ def process_pdf(pdf_path):
     if has_unassigned_fees:
         print("⚠️ 提醒：本帳單包含「無法歸類特定卡號之費用/折抵」，單月檔名將標註 _warning。")
 
-    # 單月輸出邏輯 (不干擾年度總表)
+    # 單月輸出邏輯 (不干擾年度總表，直接覆蓋同名舊檔)
     base_name = os.path.splitext(os.path.basename(pdf_path))[0]
     if has_unassigned_fees:
         base_name += "_warning"
     dir_name = os.path.dirname(pdf_path) or "."
-    counter = 0
-    while True:
-        output_filename = os.path.join(dir_name, f"{base_name}_{counter}.xlsx")
-        if not os.path.exists(output_filename):
-            break
-        counter += 1
+    output_filename = os.path.join(dir_name, f"{base_name}.xlsx")
 
     with pd.ExcelWriter(output_filename, engine="openpyxl") as writer:
         summary_data = []
@@ -255,7 +250,7 @@ def process_pdf(pdf_path):
 # ===============================================
 def update_master_file(all_parsed_results, output_dir):
     # 鎖定絕對路徑：確保年度總表一定跟 PDF 在同一個資料夾！
-    master_file = os.path.join(output_dir, "玉山信用卡_年度總表.xlsx")
+    master_file = os.path.join(output_dir, "ESUN_CreditCard_Master.xlsx")
     
     print(f"\n" + "="*50)
     print(f"📊 開始建立 / 更新年度總表: {master_file}")
