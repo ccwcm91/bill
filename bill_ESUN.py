@@ -9,6 +9,28 @@ except ImportError:
     print("錯誤：未安裝 'pdfplumber' 套件。請執行： pip install pdfplumber")
     exit()
 
+def get_tx_date(date_str, statement_year, statement_month, statement_day):
+    """
+    將交易日/入帳日 (MM/DD) 轉換為 (YYYY/MM/DD)
+    邏輯：若 (月, 日) 大於結帳日的 (月, 日)，說明此交易發生在結帳日相對於當前年份的前一年
+    """
+    if not date_str or '/' not in date_str:
+        return date_str
+    try:
+        parts = date_str.split('/')
+        tx_month = int(parts[0])
+        tx_day = int(parts[1])
+        
+        # 若交易月日大於結帳月日，則判定為前一年
+        if (tx_month, tx_day) > (statement_month, statement_day):
+            tx_year = statement_year - 1
+        else:
+            tx_year = statement_year
+            
+        return f"{tx_year}/{date_str}"
+    except Exception:
+        return date_str
+
 def process_pdf(pdf_path):
     print(f"\n" + "="*50)
     print(f"📄 正在讀取並處理: {os.path.basename(pdf_path)}")
@@ -37,6 +59,24 @@ def process_pdf(pdf_path):
         bill_month = int(year_match.group(2))
         
     billing_period = f"{bill_year}/{bill_month:02d}" # 產出如 2025/01
+
+    # 計算對帳單產生日 (statement date) 的預設年與月
+    statement_year = bill_year
+    statement_month = bill_month + 1
+    if statement_month > 12:
+        statement_month = 1
+        statement_year += 1
+    
+    # 嘗試從 PDF 前 2000 字中精確提取符合 statement_year 和 statement_month 的結帳日
+    statement_day = 13  # 預設防呆值
+    date_matches = re.findall(r'\b(\d{3})/(\d{2})/(\d{2})\b', raw_text[:2000])
+    for y_str, m_str, d_str in date_matches:
+        y = int(y_str) + 1911
+        m = int(m_str)
+        d = int(d_str)
+        if y == statement_year and m == statement_month:
+            statement_day = d
+            break
 
     # 3. 抓取 PDF 宣告的「本期總金額」
     pdf_declared_total_amt = 0
@@ -107,7 +147,9 @@ def process_pdf(pdf_path):
                 amt_num = -int(discount_match.group(4))
                 desc = discount_match.group(3) + discount_match.group(4) + "元" 
                 
-                row = [f"{bill_year}/{date1_str}", f"{bill_year}/{date2_str}", desc, "", "", "", "", "TWD", amt_num, ""]
+                date1_fmt = get_tx_date(date1_str, statement_year, statement_month, statement_day)
+                date2_fmt = get_tx_date(date2_str, statement_year, statement_month, statement_day)
+                row = [date1_fmt, date2_fmt, desc, "", "", "", "", "TWD", amt_num, ""]
                 cards_data[current_card].append(row)
                 calculated_total_amt_from_details += amt_num
                 continue
@@ -118,7 +160,10 @@ def process_pdf(pdf_path):
                 desc_full = f"{installment_match.group(3)} {installment_match.group(4)}"
                 foreign_currency, foreign_amount = installment_match.group(5), int(installment_match.group(6).replace(',', ''))
                 payment_currency, payment_amount = installment_match.group(7), int(installment_match.group(8).replace(',', ''))
-                row = [f"{bill_year}/{date1_str}", f"{bill_year}/{date2_str}", desc_full, "", "", foreign_currency, foreign_amount, payment_currency, payment_amount, ""]
+                
+                date1_fmt = get_tx_date(date1_str, statement_year, statement_month, statement_day)
+                date2_fmt = get_tx_date(date2_str, statement_year, statement_month, statement_day)
+                row = [date1_fmt, date2_fmt, desc_full, "", "", foreign_currency, foreign_amount, payment_currency, payment_amount, ""]
                 cards_data[current_card].append(row)
                 calculated_total_amt_from_details += payment_amount
                 continue
@@ -133,7 +178,10 @@ def process_pdf(pdf_path):
                 if currency_index != -1:
                     desc, currency = " ".join(parts[2:currency_index]), parts[currency_index]
                     amount_num = int(parts[currency_index + 1].replace(',', ''))
-                    row = [f"{bill_year}/{parts[0]}", f"{bill_year}/{parts[1]}", desc, "", "", "", "", currency, amount_num, ""]
+                    
+                    date1_fmt = get_tx_date(parts[0], statement_year, statement_month, statement_day)
+                    date2_fmt = get_tx_date(parts[1], statement_year, statement_month, statement_day)
+                    row = [date1_fmt, date2_fmt, desc, "", "", "", "", currency, amount_num, ""]
                     cards_data[current_card].append(row)
                     calculated_total_amt_from_details += amount_num
 
@@ -143,7 +191,8 @@ def process_pdf(pdf_path):
 
     for fee in fee_lines:
         assigned = False
-        date1_fmt, date2_fmt = f"{bill_year}/{fee['d1']}", f"{bill_year}/{fee['d2']}"
+        date1_fmt = get_tx_date(fee['d1'], statement_year, statement_month, statement_day)
+        date2_fmt = get_tx_date(fee['d2'], statement_year, statement_month, statement_day)
         row = [date1_fmt, date2_fmt, fee['desc'], "", "", "", "", fee['curr'], fee['amt'], ""]
 
         desc_lower = fee['desc'].lower().replace('ｕｂｅａｒ', 'ubear').replace(' ', '')
